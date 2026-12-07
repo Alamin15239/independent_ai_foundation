@@ -1,0 +1,9 @@
+nova.exe
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.backup-*
+*.pre-*
+models/
+data/private/

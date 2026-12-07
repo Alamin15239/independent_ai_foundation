@@ -1,0 +1,7 @@
+Independent AI is built through careful engineering.
+A small model is a useful beginning.
+The engine reads text, learns patterns, saves its parameters, and generates new text.
+We build the tokenizer, training loop, model format, and inference code ourselves.
+Reliable systems require tests, measurements, and clear limits.
+A language model learns statistical structure from examples.
+The next milestone will add a stronger neural architecture and better training methods.
