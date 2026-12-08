@@ -215,4 +215,104 @@ Tensor softmax_rows(const Tensor& input) {
     return Tensor(node);
 }
 
+Tensor gather_rows(const Tensor& input, const std::vector<size_t>& rows) {
+    if (input.shape().size() != 2 || rows.empty()) throw std::runtime_error("gather_rows requires a 2D tensor and non-empty rows.");
+    const size_t width = input.shape()[1];
+    auto node = std::make_shared<Tensor::Node>();
+    node->shape = {rows.size(), width};
+    node->data.resize(rows.size() * width);
+    for (size_t output_row = 0; output_row < rows.size(); ++output_row) {
+        if (rows[output_row] >= input.shape()[0]) throw std::runtime_error("Gather row exceeds tensor bounds.");
+        for (size_t col = 0; col < width; ++col)
+            node->data[output_row * width + col] = input.at(rows[output_row] * width + col);
+    }
+    node->grad.assign(node->data.size(), 0.0f);
+    node->requires_grad = input.requires_grad();
+    node->parents = {input.node_};
+    node->backward = [node, input_node = input.node_, rows, width]() {
+        if (!input_node->requires_grad) return;
+        for (size_t output_row = 0; output_row < rows.size(); ++output_row)
+            for (size_t col = 0; col < width; ++col)
+                input_node->grad[rows[output_row] * width + col] += node->grad[output_row * width + col];
+    };
+    return Tensor(node);
+}
+
+Tensor layer_norm_rows(const Tensor& input, float epsilon) {
+    if (input.shape().size() != 2 || epsilon <= 0.0f)
+        throw std::runtime_error("layer_norm_rows requires a 2D tensor and positive epsilon.");
+    const size_t rows = input.shape()[0], width = input.shape()[1];
+    auto node = std::make_shared<Tensor::Node>();
+    node->shape = input.shape();
+    node->data.resize(input.size());
+    std::vector<float> inverse(rows, 0.0f);
+    for (size_t row = 0; row < rows; ++row) {
+        float mean = 0.0f;
+        for (size_t col = 0; col < width; ++col) mean += input.at(row * width + col);
+        mean /= static_cast<float>(width);
+        float variance = 0.0f;
+        for (size_t col = 0; col < width; ++col) {
+            const float delta = input.at(row * width + col) - mean;
+            variance += delta * delta;
+        }
+        inverse[row] = 1.0f / std::sqrt(variance / static_cast<float>(width) + epsilon);
+        for (size_t col = 0; col < width; ++col)
+            node->data[row * width + col] = (input.at(row * width + col) - mean) * inverse[row];
+    }
+    node->grad.assign(node->data.size(), 0.0f);
+    node->requires_grad = input.requires_grad();
+    node->parents = {input.node_};
+    node->backward = [node, input_node = input.node_, inverse, rows, width]() {
+        if (!input_node->requires_grad) return;
+        for (size_t row = 0; row < rows; ++row) {
+            float mean_grad = 0.0f, mean_grad_x = 0.0f;
+            for (size_t col = 0; col < width; ++col) {
+                mean_grad += node->grad[row * width + col];
+                mean_grad_x += node->grad[row * width + col] * node->data[row * width + col];
+            }
+            mean_grad /= static_cast<float>(width);
+            mean_grad_x /= static_cast<float>(width);
+            for (size_t col = 0; col < width; ++col)
+                input_node->grad[row * width + col] += inverse[row] *
+                    (node->grad[row * width + col] - mean_grad - node->data[row * width + col] * mean_grad_x);
+        }
+    };
+    return Tensor(node);
+}
+
+Tensor cross_entropy(const Tensor& logits, const std::vector<size_t>& targets) {
+    if (logits.shape().size() != 2 || targets.size() != logits.shape()[0] || targets.empty())
+        throw std::runtime_error("cross_entropy requires one target per logits row.");
+    const size_t rows = logits.shape()[0], classes = logits.shape()[1];
+    auto node = std::make_shared<Tensor::Node>();
+    node->shape = {1};
+    node->data.assign(1, 0.0f);
+    std::vector<float> probabilities(rows * classes);
+    for (size_t row = 0; row < rows; ++row) {
+        if (targets[row] >= classes) throw std::runtime_error("Cross-entropy target exceeds logits vocabulary.");
+        float maximum = -std::numeric_limits<float>::infinity();
+        for (size_t col = 0; col < classes; ++col) maximum = std::max(maximum, logits.at(row * classes + col));
+        float total = 0.0f;
+        for (size_t col = 0; col < classes; ++col) {
+            probabilities[row * classes + col] = std::exp(logits.at(row * classes + col) - maximum);
+            total += probabilities[row * classes + col];
+        }
+        for (size_t col = 0; col < classes; ++col) probabilities[row * classes + col] /= total;
+        node->data[0] += -std::log(std::max(probabilities[row * classes + targets[row]], 1.0e-20f));
+    }
+    node->data[0] /= static_cast<float>(rows);
+    node->grad.assign(1, 0.0f);
+    node->requires_grad = logits.requires_grad();
+    node->parents = {logits.node_};
+    node->backward = [node, logits_node = logits.node_, probabilities, targets, rows, classes]() {
+        if (!logits_node->requires_grad) return;
+        const float scale = node->grad[0] / static_cast<float>(rows);
+        for (size_t row = 0; row < rows; ++row)
+            for (size_t col = 0; col < classes; ++col)
+                logits_node->grad[row * classes + col] += scale *
+                    (probabilities[row * classes + col] - (col == targets[row] ? 1.0f : 0.0f));
+    };
+    return Tensor(node);
+}
+
 } // namespace nova

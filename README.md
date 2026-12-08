@@ -7,6 +7,7 @@ A dependency-free, CPU-first language-model project. The initial implementation 
 - Native binary model format
 - Command-line generation
 - PowerShell build/train/run scripts for Windows
+- Dependency-free tensor/autodiff, causal attention, and trainable decoder foundation
 
 ## Important scope
 
@@ -72,6 +73,8 @@ Or directly:
 Arguments: `generate <model-file> [prompt] [new-tokens] [temperature] [seed]`
 
 The optional seed makes sampling reproducible; omit it for random sampling.
+
+The decoder foundation is exercised by `scripts\test.ps1`, including differentiable embedding lookup, layer normalization, cross-entropy, causal masking, and a training-loss decrease check. The existing character bigram CLI model remains the stable production path while decoder training integration is developed.
 
 ## Model and data safety
 

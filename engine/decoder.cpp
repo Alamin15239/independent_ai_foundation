@@ -1,5 +1,6 @@
 #include "decoder.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -8,25 +9,7 @@
 namespace nova {
 
 Tensor layer_norm(const Tensor& input, float epsilon) {
-    if (input.shape().size() != 2 || epsilon <= 0.0f)
-        throw std::runtime_error("Layer normalization requires a 2D tensor and positive epsilon.");
-    const size_t rows = input.shape()[0], width = input.shape()[1];
-    Tensor output(input.shape(), 0.0f, input.requires_grad());
-    for (size_t row = 0; row < rows; ++row) {
-        float mean = 0.0f;
-        for (size_t col = 0; col < width; ++col) mean += input.at(row * width + col);
-        mean /= static_cast<float>(width);
-        float variance = 0.0f;
-        for (size_t col = 0; col < width; ++col) {
-            const float delta = input.at(row * width + col) - mean;
-            variance += delta * delta;
-        }
-        variance /= static_cast<float>(width);
-        const float inverse = 1.0f / std::sqrt(variance + epsilon);
-        for (size_t col = 0; col < width; ++col)
-            output.at(row * width + col) = (input.at(row * width + col) - mean) * inverse;
-    }
-    return output;
+    return layer_norm_rows(input, epsilon);
 }
 
 DecoderBlock::DecoderBlock(size_t vocabulary, size_t width, uint32_t seed)
@@ -41,13 +24,10 @@ DecoderBlock::DecoderBlock(size_t vocabulary, size_t width, uint32_t seed)
 
 Tensor DecoderBlock::forward(const std::vector<uint32_t>& token_ids) const {
     if (token_ids.empty()) throw std::runtime_error("Decoder input cannot be empty.");
-    const size_t width = embeddings_.shape()[1];
-    Tensor sequence({token_ids.size(), width}, 0.0f, true);
-    for (size_t row = 0; row < token_ids.size(); ++row) {
-        if (token_ids[row] >= embeddings_.shape()[0]) throw std::runtime_error("Token ID exceeds embedding vocabulary.");
-        for (size_t col = 0; col < width; ++col)
-            sequence.at(row * width + col) = embeddings_.at(token_ids[row] * width + col);
-    }
+    std::vector<size_t> rows;
+    rows.reserve(token_ids.size());
+    for (uint32_t token_id : token_ids) rows.push_back(token_id);
+    Tensor sequence = gather_rows(embeddings_, rows);
     const Tensor normalized = layer_norm(sequence);
     const Tensor attended = causal_self_attention(query_.forward(normalized), key_.forward(normalized), value_.forward(normalized));
     const Tensor projected = output_.forward(attended);
@@ -55,5 +35,33 @@ Tensor DecoderBlock::forward(const std::vector<uint32_t>& token_ids) const {
 }
 
 Tensor& DecoderBlock::token_embeddings() { return embeddings_; }
+
+std::vector<Tensor*> DecoderBlock::parameters() {
+    return {&embeddings_, &query_.weights(), &query_.bias(), &key_.weights(), &key_.bias(),
+            &value_.weights(), &value_.bias(), &output_.weights(), &output_.bias()};
+}
+
+DecoderLanguageModel::DecoderLanguageModel(size_t vocabulary, size_t width, uint32_t seed)
+    : block_(vocabulary, width, seed), language_head_(width, vocabulary, seed + 5) {}
+
+Tensor DecoderLanguageModel::forward(const std::vector<uint32_t>& token_ids) const {
+    return language_head_.forward(block_.forward(token_ids));
+}
+
+float DecoderLanguageModel::train_step(const std::vector<uint32_t>& inputs,
+                                       const std::vector<uint32_t>& targets, float learning_rate) {
+    if (inputs.empty() || inputs.size() != targets.size() || learning_rate <= 0.0f)
+        throw std::runtime_error("Decoder training requires equal non-empty inputs and targets.");
+    std::vector<Tensor*> parameters = block_.parameters();
+    parameters.push_back(&language_head_.weights());
+    parameters.push_back(&language_head_.bias());
+    for (Tensor* parameter : parameters) parameter->zero_grad();
+    Tensor loss = cross_entropy(forward(inputs), std::vector<size_t>(targets.begin(), targets.end()));
+    loss.backward();
+    for (Tensor* parameter : parameters)
+        for (size_t i = 0; i < parameter->size(); ++i)
+            parameter->at(i) -= learning_rate * std::clamp(parameter->grad_at(i), -1.0f, 1.0f);
+    return loss.at(0);
+}
 
 } // namespace nova

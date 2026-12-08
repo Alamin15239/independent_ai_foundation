@@ -26,5 +26,14 @@ int main() {
     bool nonzero = false;
     for (float value : output.data()) if (std::fabs(value) > 1e-7f) nonzero = true;
     assert(nonzero);
+
+    nova::DecoderLanguageModel language_model(8, 4, 99);
+    const std::vector<uint32_t> inputs = {1, 2, 3, 1};
+    const std::vector<uint32_t> targets = {2, 3, 1, 2};
+    const float initial_loss = language_model.train_step(inputs, targets, 0.05f);
+    float final_loss = initial_loss;
+    for (int step = 0; step < 20; ++step) final_loss = language_model.train_step(inputs, targets, 0.05f);
+    assert(std::isfinite(final_loss));
+    assert(final_loss < initial_loss);
     std::puts("Decoder tests passed: layer normalization and decoder block shapes.");
 }

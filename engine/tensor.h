@@ -33,6 +33,9 @@ private:
     friend Tensor relu(const Tensor&);
     friend Tensor transpose(const Tensor&);
     friend Tensor softmax_rows(const Tensor&);
+    friend Tensor gather_rows(const Tensor&, const std::vector<size_t>&);
+    friend Tensor layer_norm_rows(const Tensor&, float);
+    friend Tensor cross_entropy(const Tensor&, const std::vector<size_t>&);
 };
 
 Tensor add(const Tensor& left, const Tensor& right);
@@ -41,5 +44,8 @@ Tensor matmul(const Tensor& left, const Tensor& right);
 Tensor relu(const Tensor& input);
 Tensor transpose(const Tensor& input);
 Tensor softmax_rows(const Tensor& input);
+Tensor gather_rows(const Tensor& input, const std::vector<size_t>& rows);
+Tensor layer_norm_rows(const Tensor& input, float epsilon = 1.0e-5f);
+Tensor cross_entropy(const Tensor& logits, const std::vector<size_t>& targets);
 
 } // namespace nova
